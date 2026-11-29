@@ -691,7 +691,15 @@ void websocket_client_start(void)
             esp_err_to_name(sensor_result)
         );
     } else {
-        sensor_result = hx711_tare(HX711_TARE_SAMPLES);
+        if (HX711_CALIBRATION_MODE) {
+            sensor_result = hx711_calibrate(
+                HX711_CALIBRATION_KNOWN_WEIGHT_GRAMS,
+                HX711_TARE_SAMPLES,
+                HX711_TARE_SAMPLES
+            );
+        } else {
+            sensor_result = hx711_tare(HX711_TARE_SAMPLES);
+        }
         hx711_available = sensor_result == ESP_OK;
         if (sensor_result != ESP_OK) {
             ESP_LOGE(

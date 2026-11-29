@@ -12,7 +12,7 @@
 
 #define HX711_DOUT_GPIO GPIO_NUM_6
 #define HX711_SCK_GPIO GPIO_NUM_5
-#define HX711_CALIBRATION_FACTOR 928.77f
+#define HX711_CALIBRATION_FACTOR -1019.944092f
 #define HX711_READY_TIMEOUT_MS 2000
 #define HX711_GAIN_PULSES 1
 
@@ -20,6 +20,7 @@ static const char *TAG = "HX711";
 
 static int32_t tare_offset;
 static bool initialized;
+static float calibration_factor = HX711_CALIBRATION_FACTOR;
 
 static esp_err_t hx711_wait_ready(void)
 {
@@ -148,6 +149,53 @@ esp_err_t hx711_read_weight(float *weight_grams, uint8_t samples)
     }
 
     float average_raw = (float)total / samples;
-    *weight_grams = (average_raw - tare_offset) / HX711_CALIBRATION_FACTOR;
+    *weight_grams = (average_raw - tare_offset) / calibration_factor;
+    return ESP_OK;
+}
+
+esp_err_t hx711_calibrate(float known_weight_grams, uint8_t tare_samples,
+                          uint8_t calibration_samples)
+{
+    if (known_weight_grams <= 0.0f) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!initialized || tare_samples == 0 || calibration_samples == 0) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    esp_err_t result = hx711_tare(tare_samples);
+    if (result != ESP_OK) {
+        return result;
+    }
+
+    ESP_LOGW(TAG,
+             "Calibration: place the %.2f g object on the scale within 10 seconds",
+             known_weight_grams);
+    vTaskDelay(pdMS_TO_TICKS(10000));
+
+    int64_t total = 0;
+    for (uint8_t sample = 0; sample < calibration_samples; sample++) {
+        int32_t raw;
+        result = hx711_read_raw(&raw);
+        if (result != ESP_OK) {
+            return result;
+        }
+        total += raw;
+    }
+
+    float average_raw = (float)total / calibration_samples;
+    float raw_difference = average_raw - tare_offset;
+    if (raw_difference == 0.0f) {
+        ESP_LOGE(TAG, "Calibration produced no raw weight difference");
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+
+    calibration_factor = raw_difference / known_weight_grams;
+    ESP_LOGW(TAG,
+             "NEW CALIBRATION FACTOR: %.6f  (raw difference: %.2f)",
+             calibration_factor, raw_difference);
+    ESP_LOGW(TAG,
+             "Replace HX711_CALIBRATION_FACTOR with %.6f, then set HX711_CALIBRATION_MODE to 0",
+             calibration_factor);
     return ESP_OK;
 }
